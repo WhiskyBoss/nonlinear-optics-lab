@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>非線性光學 Nonlinear Optics｜SHG 相位匹配・sinc² 效率・Kerr 自相位調製</title>
+<meta name="description" content="BBO 二倍頻（SHG）雙折射相位匹配角、sinc² 效率曲線、走離角與接受頻寬，以及 Kerr 自相位調製（SPM）光譜展寬（FFT 計算，簡化模型已標示）。">
+<style>
+:root{--bg:#fdf3ec;--card:#fff;--ink:#2e1c12;--muted:#7a5c48;--line:#ecd9c8;--accent:#c2410c;--accent2:#0e7490;--bad:#c0392b;--ok:#1e8449}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei","Noto Sans TC",sans-serif;background:var(--bg);color:var(--ink);line-height:1.6}
+header{background:linear-gradient(135deg,#431407,#c2410c 58%,#f59e0b);color:#fff7ed;padding:26px 16px 20px;text-align:center}
+header h1{margin:0 0 6px;font-size:clamp(22px,5vw,34px)}
+header p{margin:0 auto;max-width:850px;color:#ffe4c7;font-size:14.5px}
+main{max-width:1040px;margin:0 auto;padding:14px 12px 36px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:12px 0;box-shadow:0 2px 10px rgba(120,50,10,.06)}
+h2{margin:0 0 8px;font-size:19px}h3{margin:14px 0 6px;font-size:15.5px}
+.muted{color:var(--muted);font-size:13.5px}.small{font-size:12.5px}
+.tabs,.presets{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+button{border:1px solid var(--line);background:#fff;border-radius:99px;padding:8px 14px;font-size:14px;cursor:pointer;color:var(--ink);font-family:inherit}
+button.on{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:700}
+button:active{transform:scale(.98)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:6px 22px}
+@media(max-width:720px){.grid{grid-template-columns:1fr}}
+.slider{margin:9px 0}
+.slider label{display:flex;justify-content:space-between;font-size:14px;font-weight:700;gap:8px}
+.slider label output{color:var(--accent);font-variant-numeric:tabular-nums;white-space:nowrap}
+.slider input[type=range]{width:100%;accent-color:var(--accent);height:28px}
+.slider .hint{font-size:12px;color:var(--muted)}
+select{padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:14px;background:#fff;font-family:inherit}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:12px 0}
+@media(max-width:700px){.stats{grid-template-columns:1fr 1fr}}
+.stat{border:1px solid var(--line);border-radius:12px;padding:10px;text-align:center;background:#fffaf5}
+.stat .num{font-size:20px;font-weight:800;font-variant-numeric:tabular-nums}
+.stat .lab{font-size:12px;color:var(--muted)}
+canvas{width:100%;height:auto;background:#fffdfb;border:1px solid var(--line);border-radius:12px;display:block}
+.verdict{border-left:5px solid var(--accent);background:#fff1e6;border-radius:0 10px 10px 0;padding:10px 14px;margin:12px 0;font-size:14.5px}
+.verdict.warn{border-color:var(--bad);background:#fdf0ef}
+.verdict.good{border-color:var(--ok);background:#ecf7f1}
+details{border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:10px 0}
+summary{cursor:pointer;font-weight:700}
+code{background:#fbeedd;padding:1px 5px;border-radius:5px;font-size:13px}
+footer{max-width:1040px;margin:0 auto;padding:0 14px 34px;color:var(--muted);font-size:12.5px}
+</style>
+</head>
+<body>
+<header>
+<h1>✨ 非線性光學 Nonlinear Optics Lab</h1>
+<p>BBO 晶體二倍頻（SHG）：雙折射相位匹配角、sinc²(ΔkL/2) 效率、走離與接受頻寬；以及 Kerr 自相位調製（SPM）的光譜展寬——以 FFT 真實計算脈衝頻譜。</p>
+</header>
+<main>
+<div class="tabs" id="mainTabs">
+<button data-tab="shg" class="on">🔶 SHG 二倍頻</button>
+<button data-tab="spm">🌈 SPM 自相位調製</button>
+</div>
+
+<section class="card" id="tab-shg">
+<h2>SHG：BBO 雙折射相位匹配（簡化模型，見下方標示）</h2>
+<div class="tabs" id="typeTabs">
+<button data-type="I" class="on">Type I（o+o→e）</button>
+<button data-type="II">Type II（o+e→e）</button>
+<button id="btnPm">跳至相位匹配角 θ<sub>pm</sub></button>
+</div>
+<div class="grid">
+<div class="slider"><label>基頻波長 λ <output id="o-lam"></output></label>
+<input type="range" id="in-lam" min="0.70" max="1.60" step="0.002" value="1.064">
+<div class="hint">µm；倍頻輸出 λ/2（1064→532 nm）</div></div>
+<div class="slider"><label>晶體切割/入射角 θ <output id="o-theta"></output></label>
+<input type="range" id="in-theta" min="0" max="60" step="0.05" value="22.8">
+<div class="hint">波向量與光軸夾角（度）</div></div>
+<div class="slider"><label>晶體長度 L <output id="o-L"></output></label>
+<input type="range" id="in-L" min="1" max="30" step="0.5" value="10">
+<div class="hint">mm；越長效率越高、接受頻寬越窄</div></div>
+<div class="slider"><label>基頻強度 I <output id="o-I"></output></label>
+<input type="range" id="in-I" min="1" max="300" step="1" value="50">
+<div class="hint">MW/cm²（平面波模型）</div></div>
+<div class="slider"><label>有效非線性係數 d<sub>eff</sub> <output id="o-d"></output></label>
+<input type="range" id="in-d" min="0.1" max="5" step="0.05" value="2.0">
+<div class="hint">pm/V；BBO Type I 代表值約 2.0</div></div>
+<div class="slider"><label>光束束腰 w₀（走離估計用） <output id="o-w0"></output></label>
+<input type="range" id="in-w0" min="20" max="500" step="10" value="100">
+<div class="hint">µm；孔徑長度 L<sub>a</sub>=√π·w₀/ρ</div></div>
+</div>
+<div class="stats">
+<div class="stat"><div class="num" id="st-pm">–</div><div class="lab">相位匹配角 θ<sub>pm</sub></div></div>
+<div class="stat"><div class="num" id="st-dk">–</div><div class="lab">相位失配 Δk</div></div>
+<div class="stat"><div class="num" id="st-eta">–</div><div class="lab">轉換效率 η（簡化模型）</div></div>
+<div class="stat"><div class="num" id="st-sinc">–</div><div class="lab">sinc²(ΔkL/2)</div></div>
+<div class="stat"><div class="num" id="st-no">–</div><div class="lab">n<sub>o</sub>(λ) / n<sub>o</sub>(λ/2)</div></div>
+<div class="stat"><div class="num" id="st-walk">–</div><div class="lab">走離角 ρ（e 光）</div></div>
+<div class="stat"><div class="num" id="st-La">–</div><div class="lab">孔徑長度 L<sub>a</sub></div></div>
+<div class="stat"><div class="num" id="st-acc">–</div><div class="lab">接受頻寬 Δλ（FWHM）</div></div>
+</div>
+<div class="verdict" id="shgVerdict">計算中…</div>
+<h3>效率 vs 角度 η(θ)</h3>
+<canvas id="cvShg" width="960" height="420"></canvas>
+<p class="muted">主峰在 θ<sub>pm</sub>，旁瓣為 sinc² 結構：ΔkL/2=±π、±2π… 處效率為零。晶體越長主峰越窄（角度接受寬度 ∝ 1/L）。</p>
+</section>
+
+<section class="card" id="tab-spm" hidden>
+<h2>Kerr 自相位調製 SPM（簡化模型：忽略群速度色散 GVD）</h2>
+<div class="grid">
+<div class="slider"><label>峰值功率 P₀ <output id="o-P0"></output></label>
+<input type="range" id="in-P0" min="10" max="5000" step="10" value="500">
+<div class="hint">W（高斯脈衝峰值）</div></div>
+<div class="slider"><label>脈衝寬度 T₀ <output id="o-T0"></output></label>
+<input type="range" id="in-T0" min="30" max="1000" step="10" value="200">
+<div class="hint">fs（強度 ∝ exp(−t²/T₀²)）</div></div>
+<div class="slider"><label>傳播長度 L <output id="o-Lf"></output></label>
+<input type="range" id="in-Lf" min="0.1" max="50" step="0.1" value="5">
+<div class="hint">m（無損耗，L<sub>eff</sub>=L）</div></div>
+<div class="slider"><label>有效面積 A<sub>eff</sub> <output id="o-Aeff"></output></label>
+<input type="range" id="in-Aeff" min="5" max="200" step="1" value="80">
+<div class="hint">µm²（標準單模光纖約 80）</div></div>
+</div>
+<label class="small" style="font-weight:700">材料 n₂：
+<select id="in-mat">
+<option value="2.6e-20" selected>石英光纖 silica（2.6×10⁻²⁰ m²/W）</option>
+<option value="2.4e-19">氮化矽 SiN（2.4×10⁻¹⁹）</option>
+<option value="1.0e-17">硫系玻璃 chalcogenide（1.0×10⁻¹⁷，代表值）</option>
+</select></label>
+<p class="muted">固定 λ=1.55 µm。非線性係數 γ=2πn₂/(λA<sub>eff</sub>)，最大非線性相位（B 積分）φ<sub>max</sub>=γP₀L。</p>
+<div class="stats">
+<div class="stat"><div class="num" id="st-gamma">–</div><div class="lab">γ（/W/km）</div></div>
+<div class="stat"><div class="num" id="st-phi">–</div><div class="lab">φ<sub>max</sub>（B 積分，rad）</div></div>
+<div class="stat"><div class="num" id="st-broad">–</div><div class="lab">RMS 光譜展寬倍率</div></div>
+<div class="stat"><div class="num" id="st-peaks">–</div><div class="lab">頻譜峰數（干涉條紋）</div></div>
+</div>
+<div class="verdict" id="spmVerdict">計算中…</div>
+<h3>輸出頻譜 |E(δν)|²（FFT 計算）</h3>
+<canvas id="cvSpm" width="960" height="420"></canvas>
+<p class="muted">灰色虛線為無 SPM（φ<sub>max</sub>=0）原始頻譜。SPM 產生對稱多峰結構：脈衝前緣紅移、後緣藍移，相同瞬時頻率的兩時刻干涉成峰；峰數約隨 φ<sub>max</sub> 增加。忽略 GVD 時頻譜嚴格對稱——真實光纖中色散會打破對稱並與 SPM 耦合（孤子/超連續光譜需 NLSE 模型）。</p>
+</section>
+
+<section class="card">
+<h2>方法與誠實標示</h2>
+<details open><summary>SHG 模型</summary>
+<p class="small">BBO Sellmeier（代表係數，λ 以 µm 計）：n<sub>o</sub>²=2.7359+0.01878/(λ²−0.01822)−0.01354λ²；n<sub>e</sub>²=2.3753+0.01224/(λ²−0.01667)−0.01516λ²。非常光折射率 1/n<sub>e</sub>(θ)²=cos²θ/n<sub>o</sub>²+sin²θ/n<sub>e</sub>²。Type I：n<sub>e</sub>(θ,λ/2)=n<sub>o</sub>(λ) 解析解；Type II：n<sub>e</sub>(θ,λ/2)=[n<sub>o</sub>(λ)+n<sub>e</sub>(θ,λ)]/2 括號二分求解。Δk=k<sub>2ω</sub>−2k<sub>ω</sub>。效率採<strong>簡化唯象模型</strong> η=tanh²(ΓL)·sinc²(ΔkL/2)，Γ²=2ω²d<sub>eff</sub>²I/(n³ε₀c³)：相位匹配時退化為含泵浦耗盡的 tanh² 解、失配時退化為未耗盡 sinc² 形狀；兩者同時顯著時的精確解需 Jacobi 橢圓函數，本頁未實作。平面波近似：未含聚焦（Boyd–Kleinman）、走離對效率的實際削減（僅以 L<sub>a</sub> 估計）、吸收與溫度調諧。1064 nm Type I θ<sub>pm</sub>≈22.8° 與文獻一致，可作驗證。</p></details>
+<details><summary>SPM 模型</summary>
+<p class="small">高斯脈衝 E(t)=exp(−t²/2T₀²)·exp(iφ<sub>max</sub>exp(−t²/T₀²))，以 2048 點 radix-2 FFT 求頻譜；瞬時頻移 δω(t)=−dφ/dt=(2φ<sub>max</sub>t/T₀²)exp(−t²/T₀²)。<strong>忽略 GVD、自陡峭與拉曼</strong>，且 L<sub>eff</sub>=L（無損耗）；φ<sub>max</sub> 顯示上限封頂 30 rad 計算頻譜（超過會標示）。n₂ 為代表值，依材料/波長而異。</p></details>
+</section>
+</main>
+<footer>
+<p>免責聲明：本網站為非營利教育用途之互動教學工具，採簡化模型（見上方標示），結果僅供學習與概念驗證，不構成雷射/非線性光學工程設計依據。實際設計請以完整耦合波模擬、晶體廠商數據與實測為準，並遵守雷射安全規範。</p>
+</footer>
+<script>
+'use strict';
+var C_LIGHT = 299792458, EPS0 = 8.8541878128e-12;
+/* ---------- BBO Sellmeier (representative coefficients, lambda in um) ---------- */
+function sellmeierBBO(lambdaUm){
+  var l2 = lambdaUm * lambdaUm;
+  var no2 = 2.7359 + 0.01878 / (l2 - 0.01822) - 0.01354 * l2;
+  var ne2 = 2.3753 + 0.01224 / (l2 - 0.01667) - 0.01516 * l2;
+  return {no:Math.sqrt(no2), ne:Math.sqrt(ne2)};
+}
+function neTheta(no, ne, thetaRad){
+  var c = Math.cos(thetaRad), s = Math.sin(thetaRad);
+  return 1 / Math.sqrt(c * c / (no * no) + s * s / (ne * ne));
+}
+function bisect(f, lo, hi, iters){
+  var flo = f(lo), fhi = f(hi);
+  if(flo === 0) return lo;
+  if(fhi === 0) return hi;
+  if(!isFinite(flo) || !isFinite(fhi) || flo * fhi > 0) return null;
+  for(var i = 0; i < (iters || 160); i++){
+    var mid = 0.5 * (lo + hi), fm = f(mid);
+    if(flo * fm <= 0){ hi = mid; } else { lo = mid; flo = fm; }
+  }
+  return 0.5 * (lo + hi);
+}
+/* phase-matching angle in degrees, or null if impossible */
+function phaseMatchAngle(p){
+  var lam = p.lambdaUm, type = p.type || 'I';
+  var w = sellmeierBBO(lam), w2 = sellmeierBBO(lam / 2);
+  if(type === 'I'){
+    var target = w.no;
+    if(target > w2.no || target < w2.ne) return null;
+    var s2 = (1 / (target * target) - 1 / (w2.no * w2.no)) /
+             (1 / (w2.ne * w2.ne) - 1 / (w2.no * w2.no));
+    if(s2 < 0 || s2 > 1) return null;
+    return Math.asin(Math.sqrt(s2)) * 180 / Math.PI;
+  }
+  var f = function(th){
+    return neTheta(w2.no, w2.ne, th) - 0.5 * (w.no + neTheta(w.no, w.ne, th));
+  };
+  var root = bisect(f, 0, Math.PI / 2, 160);
+  return root === null ? null : root * 180 / Math.PI;
+}
+/* delta k = k(2w) - 2k(w), rad/m */
+function deltaK(p){
+  var lamM = p.lambdaUm * 1e-6, th = p.thetaDeg * Math.PI / 180;
+  var w = sellmeierBBO(p.lambdaUm), w2 = sellmeierBBO(p.lambdaUm / 2);
+  var n2eff = neTheta(w2.no, w2.ne, th);
+  var n1eff = (p.type === 'II') ? 0.5 * (w.no + neTheta(w.no, w.ne, th)) : w.no;
+  return (4 * Math.PI / lamM) * (n2eff - n1eff);
+}
+function sinc2(x){
+  if(Math.abs(x) < 1e-12) return 1;
+  var s = Math.sin(x) / x;
+  return s * s;
+}
+function shgEfficiency(p){
+  /* p: lambdaUm, thetaDeg, type, lengthMm, dEffPmV, intensityMWcm2 */
+  var dk = deltaK(p);
+  var L = p.lengthMm * 1e-3;
+  var lamM = p.lambdaUm * 1e-6;
+  var omega = 2 * Math.PI * C_LIGHT / lamM;
+  var d = p.dEffPmV * 1e-12;
+  var I = p.intensityMWcm2 * 1e10; /* MW/cm^2 -> W/m^2 */
+  var n = sellmeierBBO(p.lambdaUm).no;
+  var gamma = Math.sqrt(2 * omega * omega * d * d * I /
+    (Math.pow(n, 3) * EPS0 * Math.pow(C_LIGHT, 3)));
+  var s2 = sinc2(dk * L / 2);
+  var eta = Math.pow(Math.tanh(gamma * L), 2) * s2;
+  return {eta:eta, deltaK:dk, sinc2:s2, gammaPerM:gamma, gammaL:gamma * L};
+}
+function walkOff(p){
+  /* e-wave walk-off at 2w: tan(theta+rho) = (no/ne)^2 tan(theta) */
+  var th = p.thetaDeg * Math.PI / 180;
+  var w2 = sellmeierBBO(p.lambdaUm / 2);
+  var rho = Math.atan(Math.pow(w2.no / w2.ne, 2) * Math.tan(th)) - th;
+  return {rhoRad:rho, rhoDeg:rho * 180 / Math.PI};
+}
+function acceptanceBandwidth(p){
+  /* FWHM in nm of fundamental wavelength at fixed theta = theta_pm(lambda0) */
+  var pm = phaseMatchAngle(p);
+  if(pm === null) return null;
+  var L = p.lengthMm * 1e-3;
+  function s2At(lam){
+    return sinc2(deltaK({lambdaUm:lam, thetaDeg:pm, type:p.type}) * L / 2);
+  }
+  function halfSide(dir){
+    var lo = p.lambdaUm, hi = p.lambdaUm + dir * 0.5;
+    if(s2At(hi) > 0.5) return null;
+    var root = bisect(function(l){ return s2At(l) - 0.5; },
+      Math.min(lo, hi), Math.max(lo, hi), 100);
+    return root;
+  }
+  var a = halfSide(-1), b = halfSide(1);
+  if(a === null || b === null) return null;
+  return {fwhmNm:(b - a) * 1000, thetaPmDeg:pm};
+}
+/* ---------- SPM ---------- */
+function gammaSPM(p){
+  /* p: n2 (m^2/W), lambdaUm, aeffUm2 -> /W/m */
+  return 2 * Math.PI * p.n2 / (p.lambdaUm * 1e-6 * p.aeffUm2 * 1e-12);
+}
+function fft(re, im){
+  var n = re.length, j = 0, i, bit;
+  for(i = 1; i < n; i++){
+    bit = n >> 1;
+    for(; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if(i < j){
+      var tr = re[i]; re[i] = re[j]; re[j] = tr;
+      var ti = im[i]; im[i] = im[j]; im[j] = ti;
+    }
+  }
+  for(var len = 2; len <= n; len <<= 1){
+    var ang = -2 * Math.PI / len;
+    var wr = Math.cos(ang), wi = Math.sin(ang);
+    for(i = 0; i < n; i += len){
+      var cwr = 1, cwi = 0;
+      for(var k = 0; k < len / 2; k++){
+        var ur = re[i+k], ui = im[i+k];
+        var vr = re[i+k+len/2] * cwr - im[i+k+len/2] * cwi;
+        var vi = re[i+k+len/2] * cwi + im[i+k+len/2] * cwr;
+        re[i+k] = ur + vr; im[i+k] = ui + vi;
+        re[i+k+len/2] = ur - vr; im[i+k+len/2] = ui - vi;
+        var nwr = cwr * wr - cwi * wi;
+        cwi = cwr * wi + cwi * wr; cwr = nwr;
+      }
+    }
+  }
+  return {re:re, im:im};
+}
+function spmSpectrum(p){
+  /* p: phiMax, N (power of 2), T0fs. Time in units of T0, t in [-10,10]. */
+  var N = p.N || 2048, phiMax = p.phiMax;
+  var tMax = 10, dt = 2 * tMax / N;
+  function spectrum(phi){
+    var re = new Float64Array(N), im = new Float64Array(N);
+    for(var i = 0; i < N; i++){
+      var t = -tMax + i * dt;
+      var amp = Math.exp(-t * t / 2);
+      var ph = phi * Math.exp(-t * t);
+      re[i] = amp * Math.cos(ph); im[i] = amp * Math.sin(ph);
+    }
+    fft(re, im);
+    /* fftshift: freq cycles per T0, dnu*T0 = k/(N dt) */
+    var freq = [], inten = [];
+    for(var k = 0; k < N; k++){
+      var idx = (k + N / 2) % N;
+      var kk = k - N / 2;
+      freq.push(kk / (N * dt));
+      inten.push(re[idx] * re[idx] + im[idx] * im[idx]);
+    }
+    return {freq:freq, intensity:inten};
+  }
+  var sp = spectrum(phiMax), sp0 = spectrum(0);
+  function rms(s){
+    var sum = 0, mean = 0, i;
+    for(i = 0; i < s.freq.length; i++){ sum += s.intensity[i]; mean += s.freq[i] * s.intensity[i]; }
+    mean /= sum;
+    var v = 0;
+    for(i = 0; i < s.freq.length; i++) v += Math.pow(s.freq[i] - mean, 2) * s.intensity[i];
+    return Math.sqrt(v / sum);
+  }
+  var maxI = Math.max.apply(null, sp.intensity);
+  var norm = sp.intensity.map(function(v){ return v / maxI; });
+  var max0 = Math.max.apply(null, sp0.intensity);
+  var norm0 = sp0.intensity.map(function(v){ return v / max0; });
+  var peaks = 0;
+  for(var i = 1; i < norm.length - 1; i++){
+    if(norm[i] > norm[i-1] && norm[i] >= norm[i+1] && norm[i] > 0.05) peaks++;
+  }
+  var T0s = (p.T0fs || 200) * 1e-15;
+  return {freqPerT0:sp.freq, intensity:norm, intensity0:norm0,
+    freqTHz:sp.freq.map(function(f){ return f / T0s / 1e12; }),
+    rmsBroadening:rms(sp) / rms(sp0), peaks:peaks, phiMax:phiMax};
+}
+function spmChirpMax(phiMax){ /* max |delta-omega| * T0 = sqrt(2) phiMax exp(-1/2) */
+  return Math.SQRT2 * phiMax * Math.exp(-0.5);
+}
+window.__app = {sellmeierBBO:sellmeierBBO, neTheta:neTheta,
+  phaseMatchAngle:phaseMatchAngle, deltaK:deltaK, sinc2:sinc2,
+  shgEfficiency:shgEfficiency, walkOff:walkOff,
+  acceptanceBandwidth:acceptanceBandwidth, gammaSPM:gammaSPM,
+  fft:fft, spmSpectrum:spmSpectrum, spmChirpMax:spmChirpMax};
+
+/* ---------- UI ---------- */
+var state = {type:'I'};
+function $(id){ return document.getElementById(id); }
+function fmt(x, n){ return (x === null || x === undefined || !isFinite(x)) ? '–' : x.toFixed(n); }
+function setupCanvas(cv){
+  if(!cv || !cv.getContext) return null;
+  try { return cv.getContext('2d'); } catch(e){ return null; }
+}
+function shgParams(){
+  return {lambdaUm:parseFloat($('in-lam').value),
+    thetaDeg:parseFloat($('in-theta').value), type:state.type,
+    lengthMm:parseFloat($('in-L').value),
+    dEffPmV:parseFloat($('in-d').value),
+    intensityMWcm2:parseFloat($('in-I').value),
+    w0Um:parseFloat($('in-w0').value)};
+}
+function drawShg(p, pm){
+  var cv = $('cvShg'), ctx = setupCanvas(cv);
+  if(!ctx) return;
+  var W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  var padL = 64, padR = 18, padT = 20, padB = 42;
+  var iw = W - padL - padR, ih = H - padT - padB;
+  var thLo = Math.max(0, (pm === null ? p.thetaDeg : pm) - 6);
+  var thHi = thLo + 12;
+  var pts = [], etaMax = 0;
+  for(var i = 0; i <= 480; i++){
+    var th = thLo + (thHi - thLo) * i / 480;
+    var r = shgEfficiency({lambdaUm:p.lambdaUm, thetaDeg:th, type:p.type,
+      lengthMm:p.lengthMm, dEffPmV:p.dEffPmV, intensityMWcm2:p.intensityMWcm2});
+    pts.push({th:th, eta:r.eta});
+    etaMax = Math.max(etaMax, r.eta);
+  }
+  var yHi = Math.max(etaMax * 1.15, 0.01);
+  function X(th){ return padL + (th - thLo) / (thHi - thLo) * iw; }
+  function Y(e){ return padT + (yHi - e) / yHi * ih; }
+  ctx.strokeStyle = '#ecd9c8'; ctx.fillStyle = '#7a5c48'; ctx.font = '13px sans-serif';
+  for(var g = 0; g <= 4; g++){
+    var th2 = thLo + (thHi - thLo) * g / 4;
+    ctx.beginPath(); ctx.moveTo(X(th2), padT); ctx.lineTo(X(th2), padT + ih); ctx.stroke();
+    ctx.textAlign = 'center'; ctx.fillText(th2.toFixed(1) + '°', X(th2), H - 22);
+    var e2 = yHi * g / 4;
+    ctx.beginPath(); ctx.moveTo(padL, Y(e2)); ctx.lineTo(padL + iw, Y(e2)); ctx.stroke();
+    ctx.textAlign = 'right'; ctx.fillText((e2 * 100).toFixed(0) + '%', padL - 8, Y(e2) + 4);
+  }
+  ctx.textAlign = 'center'; ctx.fillText('θ（度）', padL + iw / 2, H - 5);
+  ctx.fillStyle = 'rgba(194,65,12,0.15)';
+  ctx.beginPath();
+  pts.forEach(function(pt, i){ i ? ctx.lineTo(X(pt.th), Y(pt.eta)) : ctx.moveTo(X(pt.th), Y(pt.eta)); });
+  ctx.lineTo(X(thHi), Y(0)); ctx.lineTo(X(thLo), Y(0)); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = '#c2410c'; ctx.lineWidth = 2.5; ctx.beginPath();
+  pts.forEach(function(pt, i){ i ? ctx.lineTo(X(pt.th), Y(pt.eta)) : ctx.moveTo(X(pt.th), Y(pt.eta)); });
+  ctx.stroke();
+  if(pm !== null && pm >= thLo && pm <= thHi){
+    ctx.strokeStyle = '#1e8449'; ctx.setLineDash([5, 4]); ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(X(pm), padT); ctx.lineTo(X(pm), padT + ih); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#1e8449'; ctx.font = 'bold 13px sans-serif';
+    ctx.fillText('θ_pm=' + pm.toFixed(2) + '°', X(pm), padT - 6);
+  }
+  if(p.thetaDeg >= thLo && p.thetaDeg <= thHi){
+    var cur = shgEfficiency(p);
+    ctx.fillStyle = '#0e7490';
+    ctx.beginPath(); ctx.arc(X(p.thetaDeg), Y(cur.eta), 6, 0, 2 * Math.PI); ctx.fill();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+  }
+}
+function renderShg(){
+  var p = shgParams();
+  $('o-lam').textContent = p.lambdaUm.toFixed(3) + ' µm → ' + (p.lambdaUm * 500).toFixed(0) + ' nm';
+  $('o-theta').textContent = p.thetaDeg.toFixed(2) + '°';
+  $('o-L').textContent = p.lengthMm.toFixed(1) + ' mm';
+  $('o-I').textContent = p.intensityMWcm2.toFixed(0) + ' MW/cm²';
+  $('o-d').textContent = p.dEffPmV.toFixed(2) + ' pm/V';
+  $('o-w0').textContent = p.w0Um.toFixed(0) + ' µm';
+  var pm = phaseMatchAngle(p);
+  var r = shgEfficiency(p);
+  var wo = walkOff(p);
+  var acc = acceptanceBandwidth(p);
+  var w = sellmeierBBO(p.lambdaUm), w2 = sellmeierBBO(p.lambdaUm / 2);
+  var La = Math.sqrt(Math.PI) * p.w0Um * 1e-6 / Math.abs(wo.rhoRad) * 1000; /* mm */
+  $('st-pm').textContent = pm === null ? '無解' : pm.toFixed(2) + '°';
+  $('st-dk').textContent = (r.deltaK / 1000).toFixed(2) + ' rad/mm';
+  $('st-eta').textContent = (r.eta * 100).toFixed(2) + '%';
+  $('st-sinc').textContent = r.sinc2.toFixed(3);
+  $('st-no').textContent = w.no.toFixed(4) + ' / ' + w2.no.toFixed(4);
+  $('st-walk').textContent = wo.rhoDeg.toFixed(2) + '°';
+  $('st-La').textContent = isFinite(La) ? La.toFixed(2) + ' mm' : '∞';
+  $('st-acc').textContent = acc === null ? '–' : acc.fwhmNm.toFixed(2) + ' nm';
+  var v = $('shgVerdict');
+  if(pm === null){
+    v.className = 'verdict warn';
+    v.textContent = '⚠️ 此波長下 BBO 無 ' + (p.type === 'I' ? 'Type I' : 'Type II') +
+      ' 雙折射相位匹配解（色散超出雙折射可補償範圍），需換晶體或準相位匹配（QPM）。';
+  } else if(Math.abs(p.thetaDeg - pm) < 0.05){
+    v.className = 'verdict good';
+    v.textContent = '✅ 相位匹配：θ=' + p.thetaDeg.toFixed(2) + '° ≈ θ_pm=' + pm.toFixed(2) +
+      '°，Δk≈0，η=' + (r.eta * 100).toFixed(1) + '%（ΓL=' + r.gammaL.toFixed(2) + '）。' +
+      (La < p.lengthMm ? '注意走離孔徑長度 L_a=' + La.toFixed(2) + ' mm < L=' + p.lengthMm.toFixed(1) +
+        ' mm，實際效率會被走離削減（本模型未計入），可放大光束或縮短晶體。' : '走離孔徑長度大於晶體長度，走離影響較小。');
+  } else {
+    v.className = 'verdict';
+    v.textContent = '目前 θ=' + p.thetaDeg.toFixed(2) + '°，距 θ_pm=' + pm.toFixed(2) + '° 差 ' +
+      (p.thetaDeg - pm).toFixed(2) + '°，Δk=' + (r.deltaK / 1000).toFixed(2) +
+      ' rad/mm，sinc²=' + r.sinc2.toFixed(3) + '，η=' + (r.eta * 100).toFixed(2) +
+      '%。按「跳至相位匹配角」對準主峰。';
+  }
+  drawShg(p, pm);
+}
+function renderSpm(){
+  var P0 = parseFloat($('in-P0').value), T0 = parseFloat($('in-T0').value);
+  var Lf = parseFloat($('in-Lf').value), Aeff = parseFloat($('in-Aeff').value);
+  var n2 = parseFloat($('in-mat').value);
+  $('o-P0').textContent = P0.toFixed(0) + ' W';
+  $('o-T0').textContent = T0.toFixed(0) + ' fs';
+  $('o-Lf').textContent = Lf.toFixed(1) + ' m';
+  $('o-Aeff').textContent = Aeff.toFixed(0) + ' µm²';
+  var gamma = gammaSPM({n2:n2, lambdaUm:1.55, aeffUm2:Aeff});
+  var phi = gamma * P0 * Lf;
+  var phiPlot = Math.min(phi, 30);
+  var sp = spmSpectrum({phiMax:phiPlot, N:2048, T0fs:T0});
+  $('st-gamma').textContent = (gamma * 1000).toFixed(3);
+  $('st-phi').textContent = phi.toFixed(2) + (phi > 30 ? '（繪圖封頂 30）' : '');
+  $('st-broad').textContent = sp.rmsBroadening.toFixed(2) + '×';
+  $('st-peaks').textContent = sp.peaks;
+  var v = $('spmVerdict');
+  v.className = 'verdict' + (phi < 0.5 ? '' : ' good');
+  v.textContent = (phi < 0.5
+    ? 'φ_max=' + phi.toFixed(2) + ' rad 很小：SPM 展寬不明顯（RMS ' + sp.rmsBroadening.toFixed(2) + '×）。提高 P₀、L 或選高 n₂ 材料。'
+    : 'φ_max=' + phi.toFixed(2) + ' rad（B 積分）：RMS 頻寬展寬 ' + sp.rmsBroadening.toFixed(2) +
+      '×，頻譜出現 ' + sp.peaks + ' 個干涉峰；最大瞬時頻移 |δω|max·T₀=' +
+      spmChirpMax(phiPlot).toFixed(2) + '。') +
+    '（簡化模型：忽略 GVD，頻譜對稱。）';
+  var cv = $('cvSpm'), ctx = setupCanvas(cv);
+  if(!ctx) return;
+  var W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  var padL = 56, padR = 18, padT = 20, padB = 42;
+  var iw = W - padL - padR, ih = H - padT - padB;
+  var fMax = 0;
+  sp.freqTHz.forEach(function(f, i){ if(sp.intensity[i] > 0.002) fMax = Math.max(fMax, Math.abs(f)); });
+  fMax = Math.max(fMax * 1.15, 1);
+  function X(f){ return padL + (f + fMax) / (2 * fMax) * iw; }
+  function Y(vv){ return padT + (1.08 - vv) / 1.08 * ih; }
+  ctx.strokeStyle = '#ecd9c8'; ctx.fillStyle = '#7a5c48'; ctx.font = '13px sans-serif';
+  for(var g = -2; g <= 2; g++){
+    var f = fMax * g / 2;
+    ctx.beginPath(); ctx.moveTo(X(f), padT); ctx.lineTo(X(f), padT + ih); ctx.stroke();
+    ctx.textAlign = 'center'; ctx.fillText(f.toFixed(1), X(f), H - 22);
+  }
+  ctx.fillText('頻率偏移 δν（THz）', padL + iw / 2, H - 5);
+  ctx.textAlign = 'right';
+  [0, 0.5, 1].forEach(function(vv){ ctx.fillText(vv.toFixed(1), padL - 8, Y(vv) + 4); });
+  function plot(arr, style, width, dash){
+    ctx.strokeStyle = style; ctx.lineWidth = width; ctx.setLineDash(dash || []);
+    ctx.beginPath();
+    var started = false;
+    sp.freqTHz.forEach(function(f, i){
+      if(Math.abs(f) > fMax) return;
+      var px = X(f), py = Y(arr[i]);
+      if(!started){ ctx.moveTo(px, py); started = true; } else ctx.lineTo(px, py);
+    });
+    ctx.stroke(); ctx.setLineDash([]);
+  }
+  plot(sp.intensity0, '#9a8a7a', 2, [6, 4]);
+  plot(sp.intensity, '#c2410c', 2.5, []);
+}
+function render(){ renderShg(); renderSpm(); }
+document.querySelectorAll('#mainTabs button').forEach(function(btn){
+  btn.addEventListener('click', function(){
+    var tab = btn.getAttribute('data-tab');
+    document.querySelectorAll('#mainTabs button').forEach(function(b){ b.classList.remove('on'); });
+    btn.classList.add('on');
+    $('tab-shg').hidden = tab !== 'shg';
+    $('tab-spm').hidden = tab !== 'spm';
+    render();
+  });
+});
+document.querySelectorAll('#typeTabs button[data-type]').forEach(function(btn){
+  btn.addEventListener('click', function(){
+    state.type = btn.getAttribute('data-type');
+    document.querySelectorAll('#typeTabs button[data-type]').forEach(function(b){ b.classList.remove('on'); });
+    btn.classList.add('on'); renderShg();
+  });
+});
+$('btnPm').addEventListener('click', function(){
+  var pm = phaseMatchAngle(shgParams());
+  if(pm !== null){ $('in-theta').value = pm; renderShg(); }
+});
+['in-lam','in-theta','in-L','in-I','in-d','in-w0'].forEach(function(id){
+  $(id).addEventListener('input', renderShg);
+});
+['in-P0','in-T0','in-Lf','in-Aeff'].forEach(function(id){
+  $(id).addEventListener('input', renderSpm);
+});
+$('in-mat').addEventListener('change', renderSpm);
+render();
+</script>
+</body>
+</html>
